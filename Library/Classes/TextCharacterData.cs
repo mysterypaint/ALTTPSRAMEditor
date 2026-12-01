@@ -2,10 +2,8 @@
 
 public class TextCharacterData
 {
-    public Dictionary<char, int> EnChar { get; } = [];
-    public Dictionary<char, int> JpChar { get; } = [];
-    public Dictionary<ushort, char> RawEnChar { get; } = [];
-    public Dictionary<ushort, char> RawJpChar { get; } = [];
+    private Dictionary<char, ushort>? englishNameCodes;
+    private Dictionary<char, ushort>? japaneseNameCodes;
 
     public TextCharacterData()
     {
@@ -576,5 +574,39 @@ public class TextCharacterData
         RawJpChar.Add(0x0183, 'Z');
         //rawJPChar.Add(0x0189, '-'); <- Exactly the same as hiragana; accounted for in the name-reading code
         RawJpChar.Add(0x018E, '~');
+    }
+
+    public Dictionary<char, int> EnChar { get; } = [];
+    public Dictionary<char, int> JpChar { get; } = [];
+    public Dictionary<ushort, char> RawEnChar { get; } = [];
+    public Dictionary<ushort, char> RawJpChar { get; } = [];
+
+    public static int GetPlayerNameLength(SaveRegion region) => region == SaveRegion.JPN ? 4 : 6;
+
+    public static char NormalizePlayerNameCharacter(char character, SaveRegion region) =>
+        region != SaveRegion.JPN ? character : character switch
+        {
+            ' ' => '　',
+            '-' or '－' => 'ー',
+            _ => char.ToUpperInvariant(character)
+        };
+
+    internal bool TryGetPlayerNameCode(char character, SaveRegion region, out ushort code)
+    {
+        var codes = region == SaveRegion.JPN
+            ? japaneseNameCodes ??= ReverseNameCodes(RawJpChar)
+            : englishNameCodes ??= ReverseNameCodes(RawEnChar);
+        return codes.TryGetValue(character, out code);
+    }
+
+    private static Dictionary<char, ushort> ReverseNameCodes(Dictionary<ushort, char> characters)
+    {
+        var codes = new Dictionary<char, ushort>(characters.Count);
+        foreach (var (code, character) in characters)
+        {
+            codes.TryAdd(character, code);
+        }
+
+        return codes;
     }
 }

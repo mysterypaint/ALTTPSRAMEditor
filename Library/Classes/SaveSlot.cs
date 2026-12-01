@@ -1,20 +1,24 @@
 ﻿// ReSharper disable InconsistentNaming
+
+using System.Buffers.Binary;
+
 namespace Library.Classes;
 
 public class SaveSlot
 {
-    private byte[] Data;
-    private string PlayerName = string.Empty;
-    private ushort[] PlayerNameRaw;
-    private ushort TotalChecksum;
+    private const int PlayerNameOffset = 0x3D9;
+    private const int ChecksumOffset = 0x4FE;
+    private readonly byte[] Data;
+    private readonly byte[] ItemsAndEquipment;
     private readonly Link Player;
-    private byte Pendants;
+    private readonly SaveRegion SaveRegion;
+    private readonly TextCharacterData textCharacterData;
     private byte Crystals;
     private bool IsValid;
+    private byte Pendants;
+    private string PlayerName = string.Empty;
+    private readonly ushort[] PlayerNameRaw;
     private int SlotIndex;
-    private readonly TextCharacterData TextCharacterData;
-    private readonly SaveRegion SaveRegion;
-    private readonly byte[] ItemsAndEquipment;
 
     // ReSharper disable once ParameterTypeCanBeEnumerable.Local
     public SaveSlot(byte[] data_in, int _slot, TextCharacterData textCharacterData)
@@ -22,8 +26,7 @@ public class SaveSlot
         // Import this save slot's data from the larger global save data
         Data = [.. data_in];
         SlotIndex = _slot;
-        this.TextCharacterData = textCharacterData;
-        PlayerNameRaw = new ushort[6];
+        this.textCharacterData = textCharacterData;
 
         // Determine which region this save comes from
         SaveRegion = Data[0x3E5] == 0xAA && Data[0x3E6] == 0x55
@@ -32,6 +35,7 @@ public class SaveSlot
                 ? SaveRegion.JPN
                 : SaveRegion.EUR;
 
+        PlayerNameRaw = new ushort[TextCharacterData.GetPlayerNameLength(SaveRegion)];
         IsValid = SaveIsValid();
         // Copy global save data's Item&Equipment data to this Save Slot
 
@@ -87,29 +91,9 @@ public class SaveSlot
 
     public void CommitPlayerName()
     {
-        // Set the actual player name in data[] just before writing to SRAM
-        var j = 0;
-
-        switch (SaveRegion)
+        for (var i = 0; i < PlayerNameRaw.Length; i++)
         {
-            default:
-            case SaveRegion.USA:
-            case SaveRegion.EUR:
-                for (var i = 0x3D9; i <= 0x3E4; i += 2)
-                {
-                    Data[i] = (byte)(PlayerNameRaw[j] & 0xff);
-                    Data[i + 1] = (byte)(PlayerNameRaw[j] >> 8);
-                    j++;
-                }
-                break;
-            case SaveRegion.JPN:
-                for (var i = 0x3D9; i <= 0x3E0; i += 2)
-                {
-                    Data[i] = (byte)(PlayerNameRaw[j] & 0xff);
-                    Data[i + 1] = (byte)(PlayerNameRaw[j] >> 8);
-                    j++;
-                }
-                break;
+            BinaryPrimitives.WriteUInt16LittleEndian(Data.AsSpan(PlayerNameOffset + i * sizeof(ushort)), PlayerNameRaw[i]);
         }
     }
 
@@ -123,94 +107,39 @@ public class SaveSlot
 
     private void GetRawPlayerName()
     {
-        if (!SaveIsValid())
+        if (!IsValid)
         {
             return;
         }
 
-        var j = 0;
-
-        switch (SaveRegion)
+        for (var i = 0; i < PlayerNameRaw.Length; i++)
         {
-            default:
-            case SaveRegion.EUR:
-            case SaveRegion.USA:
-                for (var i = 0x3D9; i <= 0x3E4; i += 2)
-                {
-                    PlayerNameRaw[j] = (ushort)(Data[i + 1] << 8 | Data[i]);
-                    j++;
-                }
-                break;
-            case SaveRegion.JPN:
-                PlayerNameRaw = new ushort[4];
-                for (var i = 0x3D9; i < 0x3E1; i += 2)
-                {
-                    PlayerNameRaw[j] = (ushort)(Data[i + 1] << 8 | Data[i]);
-                    j++;
-                }
-                break;
+            PlayerNameRaw[i] = BinaryPrimitives.ReadUInt16LittleEndian(Data.AsSpan(PlayerNameOffset + i * sizeof(ushort)));
         }
-        ConvertPlayerNameRawToString(PlayerNameRaw);
+
+        PlayerName = DecodePlayerName();
     }
 
-    // ReSharper disable once ParameterTypeCanBeEnumerable.Local
-    private void ConvertPlayerNameRawToString(ushort[] _playerNameRaw)
+    private string DecodePlayerName()
     {
-        var j = 1; // Char counter
-        foreach (var i in _playerNameRaw)
+        var characters = SaveRegion == SaveRegion.JPN ? textCharacterData.RawJpChar : textCharacterData.RawEnChar;
+        var space = TextCharacterData.NormalizePlayerNameCharacter(' ', SaveRegion);
+        Span<char> decoded = stackalloc char[PlayerNameRaw.Length];
+        for (var i = 0; i < decoded.Length; i++)
         {
-            switch (SaveRegion)
-            {
-                case SaveRegion.EUR:
-                case SaveRegion.USA:
-                    if (j > 6)
-                    {
-                        break;
-                    }
-
-                    PlayerName += TextCharacterData.RawEnChar[i];
-                    break;
-                case SaveRegion.JPN:
-                    if (j > 4)
-                    {
-                        break;
-                    }
-
-                    PlayerName += TextCharacterData.RawJpChar[i];
-                    break;
-                default:
-                    throw new ArgumentOutOfRangeException(nameof(_playerNameRaw));
-            }
-            j++;
+            // Keep unrecognized words in SRAM even if the editor cannot display them.
+            decoded[i] = characters.GetValueOrDefault(PlayerNameRaw[i], space);
         }
+
+        return new string(decoded);
     }
 
     public Link GetPlayer() => Player;
 
-    public ushort[] GetPlayerNameRaw() => PlayerNameRaw;
-
     public void SetPlayerNameRaw(ushort[] _newName)
     {
-        var j = 0;
-        switch (SaveRegion)
-        {
-            default:
-            case SaveRegion.EUR:
-            case SaveRegion.USA:
-                for (var i = 0x3D9; i <= 0x3E4; i += 2)
-                {
-                    PlayerNameRaw[j] = _newName[j];
-                    j++;
-                }
-                break;
-            case SaveRegion.JPN:
-                for (var i = 0x3D9; i <= 0x3DF; i += 2)
-                {
-                    PlayerNameRaw[j] = _newName[j];
-                    j++;
-                }
-                break;
-        }
+        _newName.AsSpan(0, PlayerNameRaw.Length).CopyTo(PlayerNameRaw);
+        PlayerName = DecodePlayerName();
     }
 
     public SaveRegion GetRegion() => SaveRegion;
@@ -219,19 +148,9 @@ public class SaveSlot
 
     public void ValidateSave()
     {
-        // This function signs the edited save to be valid to the game.
-        // It sums up every 16-bit value in the save slot, except for the final one
-        // And then it writes the calculated checksum to the final two bytes (in little-endian order)
-        // Before it writes that value it calculates, it does this(roughly, not literally): UInt16 total = 0x5A5A - checksum
-        ushort checksum = 0;
-        for (var i = 0; i < 0x4fe; i += 2)
-        {
-            checksum += (ushort)(Data[i + 1] << 8 | Data[i]);
-        }
-        TotalChecksum = (ushort)(0x5A5A - checksum); // Calculate as 32-bit integer, then convert it to a 16-bit unsigned int
-
-        Data[0x4FE] = (byte)(TotalChecksum & 0xff);
-        Data[0x4FF] = (byte)(TotalChecksum >> 8);
+        // Including the checksum word, the sum of all 16-bit words must wrap to 0x5A5A.
+        var checksum = unchecked((ushort)(0x5A5A - SumWords(Data.AsSpan(0, ChecksumOffset))));
+        BinaryPrimitives.WriteUInt16LittleEndian(Data.AsSpan(ChecksumOffset), checksum);
     }
 
     public bool SaveIsValid()
@@ -258,13 +177,18 @@ public class SaveSlot
                 throw new ArgumentOutOfRangeException(nameof(SaveRegion));
         }
 
-        ushort checksum = 0;
-        for (var i = 0x0; i < 0x500; i += 2)
+        return SumWords(Data.AsSpan(0, ChecksumOffset + sizeof(ushort))) == 0x5A5A;
+    }
+
+    private static ushort SumWords(ReadOnlySpan<byte> bytes)
+    {
+        var sum = 0;
+        for (var i = 0; i < bytes.Length; i += sizeof(ushort))
         {
-            var word = (ushort)(Data[i + 1] << 8 | Data[i]);
-            checksum += word;
+            sum += BinaryPrimitives.ReadUInt16LittleEndian(bytes[i..]);
         }
-        return checksum == 0x5A5A; // The save is valid if the checksum total is exactly 0x5A5A
+
+        return unchecked((ushort)sum);
     }
 
     public void UpdatePlayer()
@@ -283,7 +207,7 @@ public class SaveSlot
         }
     }
 
-    public static bool GetBit(byte b, int bitNumber)
+    private static bool GetBit(byte b, int bitNumber)
     {
         bitNumber++;
         return (b & 1 << bitNumber - 1) != 0;
@@ -429,14 +353,57 @@ public class SaveSlot
 
     public string GetPlayerName() => PlayerName;
 
-    public void SetPlayerName(string str) => PlayerName = str;
+    public void SetPlayerName(string name)
+    {
+        if (!TrySetPlayerName(name.AsSpan(), out var error))
+        {
+            throw new ArgumentException(error, nameof(name));
+        }
+    }
 
-    // ReSharper disable once ParameterTypeCanBeEnumerable.Global
-    public void SetData(byte[] in_data) => Data = [.. in_data];
+    public bool TrySetPlayerName(ReadOnlySpan<char> name, out string error)
+    {
+        if (!IsValid)
+        {
+            error = "Create a save in this slot before changing its name.";
+            return false;
+        }
+
+        var length = PlayerNameRaw.Length;
+        if (name.Length > length)
+        {
+            error = $"The player name can contain at most {length} characters in this save.";
+            return false;
+        }
+
+        var space = TextCharacterData.NormalizePlayerNameCharacter(' ', SaveRegion);
+        Span<char> normalized = stackalloc char[length];
+        Span<ushort> encoded = stackalloc ushort[length];
+        for (var i = 0; i < length; i++)
+        {
+            var character = i < name.Length ? TextCharacterData.NormalizePlayerNameCharacter(name[i], SaveRegion) : space;
+            if (!textCharacterData.TryGetPlayerNameCode(character, SaveRegion, out encoded[i]))
+            {
+                error = $"The character at position {i + 1} is not supported in this save's name.";
+                return false;
+            }
+            normalized[i] = character;
+        }
+
+        if (!normalized.SequenceEqual(PlayerName.AsSpan()))
+        {
+            PlayerName = new string(normalized);
+            encoded.CopyTo(PlayerNameRaw);
+        }
+
+        error = string.Empty;
+        return true;
+    }
 
     public void ClearData()
     {
-        Array.Clear(Data, 0, Data.Length - 2); // Invalidate the data by storing 0 to everything besides the checksum check
+        Array.Clear(Data, 0,
+            Data.Length - 2); // Invalidate the data by storing 0 to everything besides the checksum check
         IsValid = false;
     }
 }

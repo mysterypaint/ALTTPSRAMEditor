@@ -1,0 +1,10 @@
+<Project>
+
+    <PropertyGroup>
+        <DotNetTargetFramework>net11.0</DotNetTargetFramework>
+        <TargetFramework>$(DotNetTargetFramework)</TargetFramework>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <Nullable>enable</Nullable>
+    </PropertyGroup>
+
+</Project>

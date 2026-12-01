@@ -1,23 +1,12 @@
-﻿#pragma warning disable CA1416 // Validate platform compatibility
-var thread = new Thread(() =>
+namespace ALTTPSRAMEditor;
+
+internal static class Program
 {
-    var builder = Host.CreateDefaultBuilder(args);
-
-    builder.ConfigureServices(
-        services => services
-            .AddScoped<TextCharacterData>()
-            .AddScoped<MainForm>());
-
-    using var host = builder.Build();
-
-    Application.SetHighDpiMode(HighDpiMode.SystemAware);
-    Application.EnableVisualStyles();
-    Application.SetCompatibleTextRenderingDefault(false);
-
-    Application.Run(host.Services.GetRequiredService<MainForm>());
-});
-
-thread.SetApartmentState(ApartmentState.STA);
-
-thread.Start();
-#pragma warning restore CA1416 // Validate platform compatibility
+    [STAThread]
+    private static void Main()
+    {
+        ApplicationConfiguration.Initialize();
+        using var form = new MainForm(new TextCharacterData());
+        Application.Run(form);
+    }
+}
